@@ -1,0 +1,58 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: querygate
+  labels:
+    app: querygate
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: querygate
+  template:
+    metadata:
+      labels:
+        app: querygate
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+      containers:
+        - name: querygate
+          image: querygate:latest
+          ports:
+            - containerPort: 8000
+              name: http
+          env:
+            - name: QUERYGATE_CACHE_SIZE
+              value: "2048"
+            - name: QUERYGATE_RATE_LIMIT
+              value: "200"
+            - name: QUERYGATE_ENABLE_TELEMETRY
+              value: "true"
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "250m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+          readinessProbe:
+            httpGet:
+              path: /api/v1/ready
+              port: 8000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /api/v1/health
+              port: 8000
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          startupProbe:
+            httpGet:
+              path: /api/v1/health
+              port: 8000
+            failureThreshold: 30
+            periodSeconds: 10

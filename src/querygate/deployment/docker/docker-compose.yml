@@ -1,0 +1,63 @@
+version: '3.8'
+
+services:
+  querygate:
+    build:
+      context: ../../../
+      dockerfile: src/querygate/deployment/docker/Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      - QUERYGATE_CACHE_SIZE=2048
+      - QUERYGATE_RATE_LIMIT=200
+      - QUERYGATE_ENABLE_TELEMETRY=true
+      - QUERYGATE_OTLP_ENDPOINT=http://otel-collector:4317
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+    networks:
+      - querygate-network
+
+  # Optional: PostgreSQL for testing
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: querygate_reader
+      POSTGRES_PASSWORD: readonly_password
+      POSTGRES_DB: testdb
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - querygate-network
+
+  # Optional: Prometheus for metrics
+  prometheus:
+    image: prom/prometheus:latest
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml
+    networks:
+      - querygate-network
+
+  # Optional: Grafana for dashboards
+  grafana:
+    image: grafana/grafana:latest
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+    networks:
+      - querygate-network
+
+volumes:
+  postgres-data:
+
+networks:
+  querygate-network:
+    driver: bridge

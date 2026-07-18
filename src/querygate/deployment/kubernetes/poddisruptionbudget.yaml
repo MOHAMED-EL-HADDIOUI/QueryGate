@@ -1,0 +1,11 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: querygate-pdb
+  labels:
+    app: querygate
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: querygate
