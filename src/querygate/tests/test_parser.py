@@ -6,8 +6,14 @@ Tests SQL parsing, table extraction, and schema extraction.
 
 import pytest
 
-from querygate.parser import parse_sql, parse_sql_safe, extract_tables, extract_schemas, extract_functions
 from querygate.exceptions import SQLParseError
+from querygate.parser import (
+    extract_functions,
+    extract_schemas,
+    extract_tables,
+    parse_sql,
+    parse_sql_safe,
+)
 
 
 class TestSQLParsing:

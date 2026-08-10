@@ -10,7 +10,8 @@ import argparse
 import json
 import sys
 import time
-from typing import Any, Sequence
+from collections.abc import Sequence
+from typing import Any, cast
 
 
 def _output(data: Any, args: argparse.Namespace) -> None:
@@ -46,7 +47,7 @@ def _get_sql(args: argparse.Namespace) -> str | None:
             print(f"Error: File not found: {args.file}", file=sys.stderr)
             return None
     elif args.sql:
-        return args.sql
+        return cast(str, args.sql)
     else:
         print("Error: Provide --sql or --file", file=sys.stderr)
         return None
@@ -54,8 +55,8 @@ def _get_sql(args: argparse.Namespace) -> str | None:
 
 def validate_command(args: argparse.Namespace) -> int:
     """Validate SQL from file or argument."""
-    from ..validator import ASTValidator
     from ..policies import SecurityPolicy
+    from ..validator import ASTValidator
 
     validator = ASTValidator(SecurityPolicy())
 
@@ -87,9 +88,9 @@ def validate_command(args: argparse.Namespace) -> int:
 
 def execute_command(args: argparse.Namespace) -> int:
     """Execute SQL after validation."""
-    from ..validator import ASTValidator
-    from ..readonly import ReadOnlyExecutor
     from ..policies import SecurityPolicy
+    from ..readonly import ReadOnlyExecutor
+    from ..validator import ASTValidator
 
     validator = ASTValidator(SecurityPolicy())
 
@@ -146,8 +147,8 @@ def explain_command(args: argparse.Namespace) -> int:
 
 def policy_command(args: argparse.Namespace) -> int:
     """Manage security policy."""
-    from ..policies import SecurityPolicy, get_default_policy, get_restrictive_policy
     from ..config import load_config
+    from ..policies import get_default_policy, get_restrictive_policy
 
     subcmd = args.policy_action
 
@@ -219,9 +220,9 @@ def policy_command(args: argparse.Namespace) -> int:
 
 def benchmark_command(args: argparse.Namespace) -> int:
     """Run benchmarks."""
-    from ..validator import ASTValidator
     from ..cache import ValidationCache
     from ..policies import SecurityPolicy
+    from ..validator import ASTValidator
 
     validator = ASTValidator(SecurityPolicy())
     cache = ValidationCache(max_size=1000, ttl_seconds=300.0)
@@ -249,7 +250,7 @@ def benchmark_command(args: argparse.Namespace) -> int:
     qps = queries_total / validation_time
     avg_latency_ms = (validation_time / queries_total) * 1000
 
-    print(f"\nValidation:")
+    print("\nValidation:")
     print(f"  Total queries: {queries_total}")
     print(f"  Time: {validation_time:.2f}s")
     print(f"  Throughput: {qps:,.0f} queries/sec")
@@ -271,22 +272,21 @@ def benchmark_command(args: argparse.Namespace) -> int:
     cache_qps = queries_total / cache_time
     cache_latency_ms = (cache_time / queries_total) * 1000
 
-    print(f"\nCache:")
+    print("\nCache:")
     print(f"  Throughput: {cache_qps:,.0f} queries/sec")
     print(f"  Avg latency: {cache_latency_ms:.3f}ms")
     print(f"  Speedup: {validation_time / cache_time:.1f}x")
 
     # Memory estimate
-    import sys
     cache_entries = cache.size
     mem_estimate_kb = cache_entries * 0.5  # rough estimate
-    print(f"\nMemory:")
+    print("\nMemory:")
     print(f"  Cache entries: {cache_entries}")
     print(f"  Estimated usage: ~{mem_estimate_kb:.0f}KB")
 
     # Summary
     print(f"\n{'=' * 50}")
-    print(f"Summary:")
+    print("Summary:")
     print(f"  Validation: {qps:,.0f} qps, {avg_latency_ms:.3f}ms avg")
     print(f"  Cache: {cache_qps:,.0f} qps, {cache_latency_ms:.3f}ms avg")
     print(f"  Cache hit ratio: {cache.stats.hits}/{cache.stats.hits + cache.stats.misses}")
@@ -319,8 +319,9 @@ def benchmark_command(args: argparse.Namespace) -> int:
 
 def version_command(args: argparse.Namespace) -> int:
     """Show version information."""
-    from .. import __version__
     import sqlglot
+
+    from .. import __version__
 
     output = {
         "version": __version__,

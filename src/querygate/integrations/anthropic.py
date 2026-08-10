@@ -8,9 +8,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..validator import ASTValidator
 from ..policies import SecurityPolicy
 from ..prompts import SYSTEM_PROMPT
+from ..validator import ASTValidator
 
 
 class AnthropicSQLHelper:

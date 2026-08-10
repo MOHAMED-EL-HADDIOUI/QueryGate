@@ -24,6 +24,9 @@ services:
   # Optional: PostgreSQL for testing
   postgres:
     image: postgres:16-alpine
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
     environment:
       POSTGRES_USER: querygate_reader
       POSTGRES_PASSWORD: readonly_password
@@ -38,25 +41,36 @@ services:
   # Optional: Prometheus for metrics
   prometheus:
     image: prom/prometheus:latest
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
     ports:
       - "9090:9090"
     volumes:
-      - ./prometheus.yml:/etc/prometheus/prometheus.yml
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
     networks:
       - querygate-network
 
   # Optional: Grafana for dashboards
   grafana:
     image: grafana/grafana:latest
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
     ports:
       - "3000:3000"
     environment:
       - GF_SECURITY_ADMIN_PASSWORD=admin
+    volumes:
+      - grafana-data:/var/lib/grafana
     networks:
       - querygate-network
 
 volumes:
   postgres-data:
+  prometheus-data:
+  grafana-data:
 
 networks:
   querygate-network:

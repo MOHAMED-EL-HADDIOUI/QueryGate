@@ -11,9 +11,8 @@ import hashlib
 import re
 import threading
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from dataclasses import dataclass, field
-from typing import Any
 
 from .models import SQLValidationResult, ValidationStatus
 
@@ -103,13 +102,19 @@ class ValidationCache:
         cached = cache.get(sql)
     """
 
-    def __init__(self, max_size: int = 1024, ttl_seconds: float = 300.0) -> None:
+    def __init__(
+        self,
+        max_size: int = 1024,
+        ttl_seconds: float = 300.0,
+        stats_window: int = 1000,
+    ) -> None:
         self._max_size = max_size
         self._ttl_seconds = ttl_seconds
         self._cache: OrderedDict[str, CacheEntry] = OrderedDict()
         self._lock = threading.RLock()
         self._stats = CacheStats()
-        self._lookup_times: list[float] = []
+        self._stats_window = max(1, stats_window)
+        self._lookup_times: deque[float] = deque(maxlen=self._stats_window)
 
     @property
     def stats(self) -> CacheStats:

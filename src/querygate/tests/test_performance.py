@@ -2,14 +2,13 @@
 Tests for QueryGate Performance.
 """
 
-import pytest
-import time
 import statistics
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from querygate.validator import ASTValidator
-from querygate.cache import ValidationCache, sql_hash
+from querygate.cache import ValidationCache
 from querygate.policies import SecurityPolicy
+from querygate.validator import ASTValidator
 
 
 class TestValidationPerformance:

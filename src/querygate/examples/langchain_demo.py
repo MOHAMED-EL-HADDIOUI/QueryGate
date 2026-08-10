@@ -4,8 +4,8 @@ QueryGate LangChain Demo.
 Demonstrates LangChain integration.
 """
 
-from querygate.integrations import QueryGateSQLTool
 from querygate import SecurityPolicy
+from querygate.integrations import QueryGateSQLTool
 
 
 def main():

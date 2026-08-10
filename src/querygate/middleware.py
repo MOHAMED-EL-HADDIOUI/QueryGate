@@ -9,16 +9,20 @@ from __future__ import annotations
 import time
 import uuid
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any
 
-from .cache import ValidationCache, sql_hash
-from .config import QueryGateConfig
-from .metrics import MetricsCollector, get_metrics, track_latency
 from .audit import AuditLogger
-from .models import QueryRequest, QueryResponse, SQLValidationResult, ValidationStatus
-from .rate_limit import RateLimiter, RateLimitConfig
-from .validator import ASTValidator
+from .cache import ValidationCache
+from .config import QueryGateConfig
+from .metrics import MetricsCollector, track_latency
+from .models import QueryResponse, SQLValidationResult, ValidationStatus
 from .policies import SecurityPolicy
+from .rate_limit import RateLimitConfig, RateLimiter
+from .validator import ASTValidator
+
+# Identity used for rate limiting when no user is provided. Anonymous traffic
+# must not be able to bypass the rate limit by omitting an identifier.
+ANONYMOUS_IDENTITY = "anonymous"
 
 
 @dataclass
@@ -31,7 +35,42 @@ class MiddlewareConfig:
     enable_rate_limit: bool = True
     cache_size: int = 1024
     cache_ttl: float = 300.0
+    cache_stats_window: int = 1000
     rate_limit_per_minute: int = 100
+    rate_limit_burst: int = 20
+    rate_limit_max_buckets: int = 10000
+    rate_limit_idle_ttl_seconds: int = 600
+    audit_max_events: int = 10000
+    metrics_sample_window: int = 1000
+    max_joins: int = 10
+    max_nesting_depth: int = 5
+    max_in_clause_size: int = 1000
+    block_recursive_cte: bool = True
+    block_cartesian_join: bool = True
+
+    @classmethod
+    def from_querygate_config(cls, config: QueryGateConfig) -> MiddlewareConfig:
+        """Build a MiddlewareConfig from the central QueryGateConfig."""
+        return cls(
+            enable_cache=config.cache.enabled,
+            enable_metrics=config.metrics.enabled,
+            enable_audit=config.audit.enabled,
+            enable_rate_limit=config.rate_limit.enabled,
+            cache_size=config.cache.max_size,
+            cache_ttl=config.cache.ttl_seconds,
+            cache_stats_window=config.cache.stats_window,
+            rate_limit_per_minute=config.rate_limit.requests_per_minute,
+            rate_limit_burst=config.rate_limit.burst_size,
+            rate_limit_max_buckets=config.rate_limit.max_buckets,
+            rate_limit_idle_ttl_seconds=config.rate_limit.idle_ttl_seconds,
+            audit_max_events=config.audit.max_events,
+            metrics_sample_window=config.metrics.sample_window,
+            max_joins=config.security.max_joins,
+            max_nesting_depth=config.security.max_nesting_depth,
+            max_in_clause_size=config.security.max_in_clause_size,
+            block_recursive_cte=config.security.block_recursive_cte,
+            block_cartesian_join=config.security.block_cartesian_join,
+        )
 
 
 class QueryGateMiddleware:
@@ -52,28 +91,46 @@ class QueryGateMiddleware:
         self,
         policy: SecurityPolicy | None = None,
         config: MiddlewareConfig | None = None,
+        metrics: MetricsCollector | None = None,
     ) -> None:
         self._policy = policy or SecurityPolicy()
         self._config = config or MiddlewareConfig()
 
-        self._validator = ASTValidator(self._policy)
+        self._validator = ASTValidator(
+            self._policy,
+            max_joins=self._config.max_joins,
+            max_nesting_depth=self._config.max_nesting_depth,
+            max_in_clause_size=self._config.max_in_clause_size,
+            block_recursive_cte=self._config.block_recursive_cte,
+            block_cartesian_join=self._config.block_cartesian_join,
+        )
         self._cache = (
             ValidationCache(
                 max_size=self._config.cache_size,
                 ttl_seconds=self._config.cache_ttl,
+                stats_window=self._config.cache_stats_window,
             )
             if self._config.enable_cache
             else None
         )
         self._rate_limiter = (
             RateLimiter(
-                RateLimitConfig(requests_per_minute=self._config.rate_limit_per_minute)
+                RateLimitConfig(
+                    requests_per_minute=self._config.rate_limit_per_minute,
+                    burst_size=self._config.rate_limit_burst,
+                    max_buckets=self._config.rate_limit_max_buckets,
+                    idle_ttl_seconds=self._config.rate_limit_idle_ttl_seconds,
+                )
             )
             if self._config.enable_rate_limit
             else None
         )
-        self._metrics = get_metrics() if self._config.enable_metrics else None
-        self._audit = AuditLogger() if self._config.enable_audit else None
+        self._metrics = metrics if self._config.enable_metrics else None
+        self._audit = (
+            AuditLogger(max_events=self._config.audit_max_events)
+            if self._config.enable_audit
+            else None
+        )
 
     def process(
         self,
@@ -103,10 +160,11 @@ class QueryGateMiddleware:
         """
         start_time = time.monotonic()
         request_id = request_id or str(uuid.uuid4())
+        rate_key = user_id or ANONYMOUS_IDENTITY
 
         # Rate limiting
-        if self._rate_limiter and user_id:
-            if not self._rate_limiter.allow(user_id):
+        if self._rate_limiter:
+            if not self._rate_limiter.allow(rate_key):
                 duration_ms = (time.monotonic() - start_time) * 1000
                 self._record_audit(
                     sql=sql,
@@ -143,12 +201,13 @@ class QueryGateMiddleware:
                     success=cached.is_valid,
                     validation=cached,
                     message=None if cached.is_valid else self._get_rejection_message(cached),
+                    rejection=self._rejection_explanation(cached),
                 )
             if self._metrics:
                 self._metrics.cache_misses.inc()
 
         # Validation
-        with track_latency(self._metrics.validation_latency) if self._metrics else _noop_context():
+        with track_latency(self._metrics.validation_latency) if self._metrics else NoopContext():
             validation = self._validator.validate(sql)
 
         # Cache store
@@ -181,6 +240,7 @@ class QueryGateMiddleware:
             success=validation.is_valid,
             validation=validation,
             message=None if validation.is_valid else self._get_rejection_message(validation),
+            rejection=self._rejection_explanation(validation),
         )
 
     def validate_many(
@@ -260,11 +320,17 @@ class QueryGateMiddleware:
         first_violation = validation.violations[0]
         return f"Query rejected.\n\nReason:\n{first_violation.message}"
 
+    def _rejection_explanation(self, validation: SQLValidationResult) -> Any:
+        """Build a structured RejectionExplanation when validation failed."""
+        from .validator import rejection_explanation_for_result
 
-class _noop_context:
+        return rejection_explanation_for_result(validation)
+
+
+class NoopContext:
     """No-op context manager for when metrics are disabled."""
 
-    def __enter__(self) -> _noop_context:
+    def __enter__(self) -> NoopContext:
         return self
 
     def __exit__(self, *args: Any) -> None:

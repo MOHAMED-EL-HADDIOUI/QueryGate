@@ -6,9 +6,9 @@ Demonstrates core QueryGate functionality.
 
 from querygate import (
     ASTValidator,
+    QueryGateMiddleware,
     SecurityPolicy,
     ValidationCache,
-    QueryGateMiddleware,
 )
 
 

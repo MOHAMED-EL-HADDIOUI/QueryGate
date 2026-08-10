@@ -4,7 +4,13 @@ Tests for QueryGate Metrics.
 
 import pytest
 
-from querygate.metrics import MetricsCollector, Counter, Histogram, get_metrics, track_latency
+from querygate.metrics import (
+    Counter,
+    Histogram,
+    MetricsCollector,
+    get_metrics,
+    track_latency,
+)
 
 
 class TestCounter:
@@ -64,6 +70,39 @@ class TestHistogram:
         assert histogram.count == 0
         assert histogram.mean == 0.0
         assert histogram.p50 == 0.0
+
+    def test_bounded_sample_window(self):
+        """Only the most recent sample_window observations are retained."""
+        histogram = Histogram(name="test_histogram", sample_window=10)
+        for i in range(100):
+            histogram.observe(float(i))
+        assert histogram.count == 100
+        assert histogram.sum == pytest.approx(sum(range(100)))
+        assert histogram.p50 >= 90.0
+
+    def test_bucket_counts(self):
+        """bucket_counts should aggregate over the retained window."""
+        histogram = Histogram(name="test_histogram", buckets=[5, 10])
+        for v in (1.0, 6.0, 12.0):
+            histogram.observe(v)
+        counts = dict(histogram.bucket_counts())
+        assert counts[5.0] == 1
+        assert counts[10.0] == 2
+        assert counts[float("inf")] == 3
+
+    def test_to_prometheus_text(self):
+        """Should render Prometheus text exposition format."""
+        collector = MetricsCollector(prefix="test")
+        collector.requests_total.inc(3)
+        collector.validation_latency.observe(10.0)
+        text = collector.to_prometheus_text()
+
+        assert '# HELP test_requests_total' in text
+        assert '# TYPE test_requests_total counter' in text
+        assert 'test_requests_total 3' in text
+        assert '# TYPE test_validation_latency histogram' in text
+        assert 'test_validation_latency_bucket{le="+Inf"} 1' in text
+        assert 'test_validation_latency_bucket{le="10.0"} 1' in text
 
 
 class TestMetricsCollector:

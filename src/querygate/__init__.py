@@ -5,6 +5,12 @@ A production-grade security layer for LLM-generated SQL queries.
 Validates SQL using AST inspection and enforces read-only database access.
 """
 
+from .audit import AuditEvent, AuditLogger
+from .cache import ValidationCache, normalize_sql, sql_hash
+from .compatibility import DatabaseAdapter, get_adapter, get_supported_dialects
+
+# Phase 2 - Production Hardening
+from .config import QueryGateConfig, load_config
 from .exceptions import (
     ConnectionError,
     ExecutionError,
@@ -12,13 +18,16 @@ from .exceptions import (
     InjectionDetectedError,
     MultipleStatementError,
     QueryGateError,
-    SQLParseError,
     SchemaAccessDeniedError,
+    SQLParseError,
     StatementDeniedError,
     TableAccessDeniedError,
     ValidationError,
 )
-from .executor import QueryGate, ReadOnlyExecutor, DatabaseConfig
+from .executor import QueryGate, ReadOnlyExecutor
+from .explain import ComplexityAnalyzer, ComplexityLevel, explain_query
+from .metrics import MetricsCollector, get_metrics, track_latency
+from .middleware import QueryGateMiddleware
 from .models import (
     ExecutionResult,
     QueryRequest,
@@ -29,20 +38,18 @@ from .models import (
     ValidationStatus,
     ViolationType,
 )
-from .parser import parse_sql, parse_sql_safe, extract_tables, extract_schemas, extract_functions
+from .parser import (
+    extract_functions,
+    extract_schemas,
+    extract_tables,
+    parse_sql,
+    parse_sql_safe,
+)
 from .policies import SecurityPolicy, get_default_policy, get_restrictive_policy
-from .validator import ASTValidator, validate_sql
-
-# Phase 2 - Production Hardening
-from .config import QueryGateConfig, load_config
-from .cache import ValidationCache, normalize_sql, sql_hash
-from .metrics import MetricsCollector, get_metrics, track_latency
-from .audit import AuditLogger, AuditEvent
-from .rate_limit import RateLimiter, RateLimitConfig
-from .middleware import QueryGateMiddleware
-from .explain import ComplexityAnalyzer, ComplexityLevel, explain_query
-from .compatibility import get_adapter, get_supported_dialects, DatabaseAdapter
+from .rate_limit import RateLimitConfig, RateLimiter
+from .readonly import DatabaseConfig
 from .telemetry import TelemetryProvider, is_telemetry_available
+from .validator import ASTValidator, validate_sql
 
 __all__ = [
     # Main interface

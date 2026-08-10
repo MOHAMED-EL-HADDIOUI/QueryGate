@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .policies import SecurityPolicy
+
+if TYPE_CHECKING:
+    from .readonly import DatabaseConfig as ExecutorDatabaseConfig
 
 
 def _env(key: str, default: Any = None, cast: type = str) -> Any:
@@ -29,6 +31,14 @@ def _env(key: str, default: Any = None, cast: type = str) -> Any:
     return cast(value)
 
 
+def _env_list(key: str, default: list[str]) -> list[str]:
+    """Read a comma-separated list from environment variable."""
+    value = os.environ.get(key)
+    if not value:
+        return default
+    return [item.strip() for item in value.split(",") if item.strip()]
+
+
 @dataclass
 class CacheConfig:
     """Configuration for validation cache."""
@@ -36,6 +46,9 @@ class CacheConfig:
     enabled: bool = field(default_factory=lambda: _env("QUERYGATE_ENABLE_CACHE", True, bool))
     max_size: int = field(default_factory=lambda: _env("QUERYGATE_CACHE_SIZE", 1024, int))
     ttl_seconds: float = field(default_factory=lambda: _env("QUERYGATE_CACHE_TTL", 300.0, float))
+    stats_window: int = field(
+        default_factory=lambda: _env("QUERYGATE_CACHE_STATS_WINDOW", 1000, int)
+    )
 
 
 @dataclass
@@ -48,6 +61,12 @@ class RateLimitConfig:
     )
     burst_size: int = field(default_factory=lambda: _env("QUERYGATE_RATE_BURST", 20, int))
     window_seconds: int = field(default_factory=lambda: _env("QUERYGATE_RATE_WINDOW", 60, int))
+    max_buckets: int = field(
+        default_factory=lambda: _env("QUERYGATE_RATE_MAX_BUCKETS", 10000, int)
+    )
+    idle_ttl_seconds: int = field(
+        default_factory=lambda: _env("QUERYGATE_RATE_IDLE_TTL", 600, int)
+    )
 
 
 @dataclass
@@ -69,6 +88,9 @@ class MetricsConfig:
 
     enabled: bool = field(default_factory=lambda: _env("QUERYGATE_ENABLE_METRICS", True, bool))
     prefix: str = field(default_factory=lambda: _env("QUERYGATE_METRICS_PREFIX", "querygate"))
+    sample_window: int = field(
+        default_factory=lambda: _env("QUERYGATE_METRICS_SAMPLE_WINDOW", 1000, int)
+    )
 
 
 @dataclass
@@ -80,6 +102,9 @@ class AuditConfig:
         default_factory=lambda: _env("QUERYGATE_AUDIT_LOG_FILE", None)
     )
     redact_sql: bool = field(default_factory=lambda: _env("QUERYGATE_REDACT_SQL", False, bool))
+    max_events: int = field(
+        default_factory=lambda: _env("QUERYGATE_AUDIT_MAX_EVENTS", 10000, int)
+    )
 
 
 @dataclass
@@ -105,6 +130,20 @@ class SecurityConfig:
 
 
 @dataclass
+class AuthConfig:
+    """Configuration for API authentication."""
+
+    api_key: str | None = field(
+        default_factory=lambda: _env("QUERYGATE_API_KEY", None),
+        repr=False,
+    )
+    admin_api_key: str | None = field(
+        default_factory=lambda: _env("QUERYGATE_ADMIN_API_KEY", None),
+        repr=False,
+    )
+
+
+@dataclass
 class DatabaseConfig:
     """Configuration for database connection."""
 
@@ -113,8 +152,30 @@ class DatabaseConfig:
     port: int = field(default_factory=lambda: _env("QUERYGATE_DB_PORT", 5432, int))
     database: str = field(default_factory=lambda: _env("QUERYGATE_DB_NAME", "postgres"))
     user: str = field(default_factory=lambda: _env("QUERYGATE_DB_USER", "querygate_reader"))
-    password: str = field(default_factory=lambda: _env("QUERYGATE_DB_PASSWORD", ""))
+    password: str = field(
+        default_factory=lambda: _env("QUERYGATE_DB_PASSWORD", ""),
+        repr=False,
+    )
     connect_timeout: int = field(default_factory=lambda: _env("QUERYGATE_DB_TIMEOUT", 10, int))
+    query_timeout_seconds: float = field(
+        default_factory=lambda: _env("QUERYGATE_EXECUTION_TIMEOUT", 30.0, float)
+    )
+    max_rows: int = field(default_factory=lambda: _env("QUERYGATE_MAX_ROWS", 1000, int))
+
+    def to_executor_config(self) -> ExecutorDatabaseConfig:
+        """Convert to the executor's database configuration."""
+        from .readonly import DatabaseConfig as ExecutorDatabaseConfig
+
+        return ExecutorDatabaseConfig(
+            host=self.host,
+            port=self.port,
+            database=self.database,
+            user=self.user,
+            password=self.password,
+            connect_timeout=self.connect_timeout,
+            query_timeout_seconds=self.query_timeout_seconds,
+            max_rows=self.max_rows,
+        )
 
 
 @dataclass
@@ -133,6 +194,7 @@ class QueryGateConfig:
     audit: AuditConfig = field(default_factory=AuditConfig)
     security: SecurityConfig = field(default_factory=SecurityConfig)
     database: DatabaseConfig = field(default_factory=DatabaseConfig)
+    auth: AuthConfig = field(default_factory=AuthConfig)
 
     # Policy overrides from environment
     allowed_tables: list[str] = field(
@@ -150,6 +212,11 @@ class QueryGateConfig:
         )
     )
 
+    # HTTP surface configuration
+    cors_origins: list[str] = field(
+        default_factory=lambda: _env_list("QUERYGATE_CORS_ORIGINS", [])
+    )
+
     def build_policy(self) -> SecurityPolicy:
         """Build a SecurityPolicy from this configuration."""
         return SecurityPolicy(
@@ -159,13 +226,42 @@ class QueryGateConfig:
             blocked_schemas=self.blocked_schemas if self.blocked_schemas else [],
         )
 
-
-def _env_list(key: str, default: list[str]) -> list[str]:
-    """Read a comma-separated list from environment variable."""
-    value = os.environ.get(key)
-    if not value:
-        return default
-    return [item.strip() for item in value.split(",") if item.strip()]
+    def validate(self) -> None:
+        """Validate configuration, raising ValueError on invalid values."""
+        if self.rate_limit.requests_per_minute <= 0:
+            raise ValueError("QUERYGATE_RATE_LIMIT must be a positive integer")
+        if self.rate_limit.burst_size <= 0:
+            raise ValueError("QUERYGATE_RATE_BURST must be a positive integer")
+        if self.rate_limit.max_buckets <= 0:
+            raise ValueError("QUERYGATE_RATE_MAX_BUCKETS must be a positive integer")
+        if self.rate_limit.idle_ttl_seconds <= 0:
+            raise ValueError("QUERYGATE_RATE_IDLE_TTL must be a positive integer")
+        if self.cache.max_size <= 0:
+            raise ValueError("QUERYGATE_CACHE_SIZE must be a positive integer")
+        if self.cache.ttl_seconds <= 0:
+            raise ValueError("QUERYGATE_CACHE_TTL must be a positive number")
+        if self.audit.max_events <= 0:
+            raise ValueError("QUERYGATE_AUDIT_MAX_EVENTS must be a positive integer")
+        if self.metrics.sample_window <= 0:
+            raise ValueError("QUERYGATE_METRICS_SAMPLE_WINDOW must be a positive integer")
+        if self.database.query_timeout_seconds <= 0 or self.database.query_timeout_seconds > 86400:
+            raise ValueError(
+                "QUERYGATE_EXECUTION_TIMEOUT must be between 0 (exclusive) and 86400 seconds"
+            )
+        if self.database.max_rows <= 0:
+            raise ValueError("QUERYGATE_MAX_ROWS must be a positive integer")
+        if self.database.port <= 0 or self.database.port > 65535:
+            raise ValueError("QUERYGATE_DB_PORT must be a valid TCP port")
+        for origin in self.cors_origins:
+            if origin == "*":
+                raise ValueError(
+                    "Wildcard CORS origin '*' is not allowed; configure explicit origins "
+                    "via QUERYGATE_CORS_ORIGINS"
+                )
+            if not (origin.startswith("http://") or origin.startswith("https://")):
+                raise ValueError(
+                    f"Invalid CORS origin '{origin}'; origins must be absolute URLs"
+                )
 
 
 def load_config(**overrides: Any) -> QueryGateConfig:
@@ -184,4 +280,5 @@ def load_config(**overrides: Any) -> QueryGateConfig:
         if hasattr(config, key):
             setattr(config, key, value)
 
+    config.validate()
     return config

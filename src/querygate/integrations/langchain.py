@@ -8,9 +8,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..validator import ASTValidator
 from ..policies import SecurityPolicy
-from ..models import SQLValidationResult, ValidationStatus
+from ..validator import ASTValidator
 
 
 class QueryGateSQLTool:
@@ -74,7 +73,7 @@ class QueryGateSQLTool:
         # Execute if connection string provided
         if self._connection_string:
             try:
-                from ..readonly import ReadOnlyExecutor, DatabaseConfig
+                from ..readonly import ReadOnlyExecutor
 
                 executor = ReadOnlyExecutor()
                 exec_result = executor.execute(sql)

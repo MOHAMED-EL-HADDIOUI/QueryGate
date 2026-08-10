@@ -4,9 +4,6 @@ QueryGate Integrations Module.
 Provides integrations with popular AI/ML frameworks.
 """
 
-from .langchain import QueryGateSQLTool
-from .llamaindex import SafeSQLRetriever
-from .openai import OpenAISQLHelper
 from .anthropic import AnthropicSQLHelper
 from .fastapi import (
     get_querygate_config,
@@ -15,6 +12,9 @@ from .fastapi import (
     validate_sql_dependency,
 )
 from .fastapi_middleware import QueryGateFastAPIMiddleware
+from .langchain import QueryGateSQLTool
+from .llamaindex import SafeSQLRetriever
+from .openai import OpenAISQLHelper
 
 __all__ = [
     "QueryGateSQLTool",

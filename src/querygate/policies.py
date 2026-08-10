@@ -7,7 +7,7 @@ Policies are consumed by the validator instead of hardcoding rules.
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class SecurityPolicy(BaseModel):
@@ -107,8 +107,7 @@ class SecurityPolicy(BaseModel):
         description="If updates are allowed, require WHERE clause.",
     )
 
-    class Config:
-        frozen = True
+    model_config = ConfigDict(frozen=True)
 
     def is_table_allowed(self, table_name: str) -> bool:
         """Check if a table is allowed by this policy (case-insensitive)."""
@@ -122,12 +121,15 @@ class SecurityPolicy(BaseModel):
         return table_lower in allowed_lower
 
     def is_schema_allowed(self, schema_name: str) -> bool:
-        """Check if a schema is allowed by this policy."""
-        if schema_name in self.blocked_schemas:
+        """Check if a schema is allowed by this policy (case-insensitive)."""
+        schema_lower = schema_name.lower()
+        blocked_lower = [s.lower() for s in self.blocked_schemas]
+        if schema_lower in blocked_lower:
             return False
         if not self.allowed_schemas:
             return True
-        return schema_name in self.allowed_schemas
+        allowed_lower = [s.lower() for s in self.allowed_schemas]
+        return schema_lower in allowed_lower
 
     def is_function_blocked(self, function_name: str) -> bool:
         """Check if a function is blocked by this policy."""

@@ -4,14 +4,13 @@ Tests for QueryGate CLI.
 
 from __future__ import annotations
 
-import json
-import sys
-from io import StringIO
-from unittest.mock import patch
-
-import pytest
-
-from querygate.cli.main import main, validate_command, policy_command, version_command, benchmark_command
+from querygate.cli.main import (
+    benchmark_command,
+    main,
+    policy_command,
+    validate_command,
+    version_command,
+)
 
 
 class TestCLIValidate:

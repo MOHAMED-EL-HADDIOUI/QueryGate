@@ -4,17 +4,17 @@ QueryGate API Module.
 Provides FastAPI-based REST API for QueryGate.
 """
 
-from .app import create_app, app
+from .app import app, create_app
+from .dependencies import get_config, get_middleware, get_validator
 from .routes import router
 from .schemas import (
-    ValidateRequest,
-    ValidateResponse,
     ExecuteRequest,
     ExecutionResponse,
     HealthResponse,
+    ValidateRequest,
+    ValidateResponse,
     VersionResponse,
 )
-from .dependencies import get_config, get_middleware, get_validator
 
 __all__ = [
     "create_app",

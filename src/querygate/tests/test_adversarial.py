@@ -5,7 +5,6 @@ Simulates LLM outputs and prompt injection attacks.
 Every test case must be rejected by the validator.
 """
 
-import pytest
 
 from querygate.policies import SecurityPolicy
 from querygate.validator import ASTValidator

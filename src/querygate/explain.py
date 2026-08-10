@@ -7,17 +7,16 @@ Provides safe EXPLAIN execution and query complexity estimation.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 import sqlglot
 from sqlglot import exp
 
-from .exceptions import SQLParseError
 from .parser import extract_functions, extract_schemas, extract_tables
 
 
-class ComplexityLevel(str, Enum):
+class ComplexityLevel(StrEnum):
     """SQL complexity levels."""
 
     LOW = "LOW"
@@ -148,51 +147,51 @@ class ComplexityAnalyzer:
             nesting_depth=nesting_depth,
         )
 
-    def _count_joins(self, ast: exp.Expression) -> int:
+    def _count_joins(self, ast: exp.Expr) -> int:
         count = 0
         for node in ast.walk():
-            if isinstance(node, (exp.Join, exp.LeftJoin, exp.RightJoin, exp.FullJoin, exp.CrossJoin)):
+            if isinstance(node, exp.Join):
                 count += 1
         return count
 
-    def _count_subqueries(self, ast: exp.Expression) -> int:
+    def _count_subqueries(self, ast: exp.Expr) -> int:
         count = 0
         for node in ast.walk():
             if isinstance(node, exp.Subquery):
                 count += 1
         return count
 
-    def _count_ctes(self, ast: exp.Expression) -> int:
+    def _count_ctes(self, ast: exp.Expr) -> int:
         count = 0
         for node in ast.walk():
             if isinstance(node, exp.CTE):
                 count += 1
         return count
 
-    def _count_unions(self, ast: exp.Expression) -> int:
+    def _count_unions(self, ast: exp.Expr) -> int:
         count = 0
         for node in ast.walk():
             if isinstance(node, (exp.Union, exp.Intersect, exp.Except)):
                 count += 1
         return count
 
-    def _count_window_functions(self, ast: exp.Expression) -> int:
+    def _count_window_functions(self, ast: exp.Expr) -> int:
         count = 0
         for node in ast.walk():
             if isinstance(node, exp.Window):
                 count += 1
         return count
 
-    def _count_aggregations(self, ast: exp.Expression) -> int:
+    def _count_aggregations(self, ast: exp.Expr) -> int:
         count = 0
         for node in ast.walk():
             if isinstance(node, (exp.Count, exp.Sum, exp.Avg, exp.Min, exp.Max)):
                 count += 1
         return count
 
-    def _measure_nesting_depth(self, ast: exp.Expression, depth: int = 0) -> int:
+    def _measure_nesting_depth(self, ast: exp.Expr, depth: int = 0) -> int:
         max_depth = depth
-        for child in ast.children():
+        for child in ast.iter_expressions():
             child_depth = self._measure_nesting_depth(child, depth + 1)
             max_depth = max(max_depth, child_depth)
         return max_depth
@@ -299,31 +298,31 @@ class CostEstimator:
             complexity_score=complexity,
         )
 
-    def _count_joins(self, ast: exp.Expression) -> int:
+    def _count_joins(self, ast: exp.Expr) -> int:
         count = 0
         for node in ast.walk():
-            if isinstance(node, (exp.Join, exp.LeftJoin, exp.RightJoin, exp.FullJoin, exp.CrossJoin)):
+            if isinstance(node, exp.Join):
                 count += 1
         return count
 
-    def _count_subqueries(self, ast: exp.Expression) -> int:
+    def _count_subqueries(self, ast: exp.Expr) -> int:
         count = 0
         for node in ast.walk():
             if isinstance(node, exp.Subquery):
                 count += 1
         return count
 
-    def _count_scans(self, ast: exp.Expression) -> int:
+    def _count_scans(self, ast: exp.Expr) -> int:
         count = 0
         for node in ast.walk():
             if isinstance(node, exp.Table):
                 count += 1
         return count
 
-    def _estimate_rows(self, ast: exp.Expression, joins: int, subqueries: int) -> int:
+    def _estimate_rows(self, ast: exp.Expr, joins: int, subqueries: int) -> int:
         base_estimate = 1000
-        join_multiplier = 10 ** min(joins, 3)
-        subquery_multiplier = 10 ** min(subqueries, 2)
+        join_multiplier = int(10 ** min(joins, 3))
+        subquery_multiplier = int(10 ** min(subqueries, 2))
         return base_estimate * join_multiplier * subquery_multiplier
 
     def _estimate_complexity(self, joins: int, subqueries: int, scans: int) -> int:

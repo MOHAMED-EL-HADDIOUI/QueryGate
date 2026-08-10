@@ -6,21 +6,21 @@ Defines data models for validation results, execution results, and API contracts
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from enum import Enum
+from datetime import UTC, datetime
+from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
-class ValidationStatus(str, Enum):
+class ValidationStatus(StrEnum):
     """Status of SQL validation."""
 
     PASS = "pass"
     FAIL = "fail"
 
 
-class ViolationType(str, Enum):
+class ViolationType(StrEnum):
     """Types of security violations."""
 
     STATEMENT_DENIED = "statement_denied"
@@ -36,12 +36,11 @@ class ViolationType(str, Enum):
 class SecurityViolation(BaseModel):
     """Details of a security policy violation."""
 
+    model_config = ConfigDict(frozen=True)
+
     violation_type: ViolationType
     message: str
     details: dict[str, Any] = Field(default_factory=dict)
-
-    class Config:
-        frozen = True
 
 
 class SQLValidationResult(BaseModel):
@@ -51,7 +50,7 @@ class SQLValidationResult(BaseModel):
     sql: str
     statement_type: str | None = None
     violations: list[SecurityViolation] = Field(default_factory=list)
-    validated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    validated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     @property
     def is_valid(self) -> bool:
@@ -67,6 +66,26 @@ class ExecutionResult(BaseModel):
     row_count: int = 0
     execution_time_ms: float = 0.0
     error: str | None = None
+    error_code: str | None = None
+    truncated: bool = Field(
+        default=False,
+        description="True when the result set was truncated at the configured maximum row limit.",
+    )
+    max_rows: int | None = Field(
+        default=None,
+        description="Configured maximum number of rows returned (None when unlimited).",
+    )
+
+
+class RejectionExplanation(BaseModel):
+    """Structured, actionable explanation for a rejected query."""
+
+    reason: str
+    policy: str
+    violation_type: str | None = None
+    affected_object: str | None = None
+    suggestion: str | None = None
+    details: dict[str, Any] = Field(default_factory=dict)
 
 
 class QueryRequest(BaseModel):
@@ -84,13 +103,14 @@ class QueryResponse(BaseModel):
     validation: SQLValidationResult
     execution: ExecutionResult | None = None
     message: str | None = None
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    rejection: RejectionExplanation | None = None
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
 class RejectionLog(BaseModel):
     """Log entry for rejected queries."""
 
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
     user_id: str | None = None
     generated_sql: str
     reason: str

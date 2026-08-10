@@ -85,6 +85,14 @@ class ExecutionError(QueryGateError):
         super().__init__(message, reason="Query execution failed.")
 
 
+class QueryTimeoutError(QueryGateError):
+    """Raised when query execution exceeds the configured timeout."""
+
+    def __init__(self, timeout_seconds: float) -> None:
+        message = f"Query timed out after {timeout_seconds:.1f} seconds."
+        super().__init__(message, reason="Query execution timed out.")
+
+
 class ConnectionError(QueryGateError):
     """Raised when database connection fails."""
 

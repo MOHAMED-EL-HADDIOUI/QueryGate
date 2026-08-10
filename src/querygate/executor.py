@@ -8,13 +8,20 @@ into a complete validation pipeline.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .exceptions import QueryGateError
-from .models import ExecutionResult, QueryRequest, QueryResponse, RejectionLog, ValidationStatus
+from .models import (
+    ExecutionResult,
+    QueryResponse,
+    RejectionLog,
+)
 from .policies import SecurityPolicy
-from .validator import ASTValidator, validate_sql
-from .readonly import ReadOnlyExecutor, DatabaseConfig
+from .readonly import ReadOnlyExecutor
+from .validator import ASTValidator, rejection_explanation_for_result
+
+if TYPE_CHECKING:
+    from .middleware import QueryGateMiddleware
 
 logger = logging.getLogger("querygate.executor")
 
@@ -25,6 +32,10 @@ class QueryGate:
 
     This class sits between the LLM and the database, ensuring that only
     safe, validated SQL queries are executed.
+
+    When a ``middleware`` is provided, validation (including caching, rate
+    limiting, metrics and audit logging) is delegated to it, keeping a single
+    canonical validation pipeline across the library and the API.
 
     Example:
         gate = QueryGate(policy, executor)
@@ -37,10 +48,24 @@ class QueryGate:
         self,
         policy: SecurityPolicy | None = None,
         executor: ReadOnlyExecutor | None = None,
+        middleware: QueryGateMiddleware | None = None,
     ) -> None:
         self.policy = policy or SecurityPolicy()
         self.validator = ASTValidator(self.policy)
         self.executor = executor or ReadOnlyExecutor()
+        self.middleware = middleware
+
+    def _validate(self, sql: str, user_id: str | None = None) -> QueryResponse:
+        """Validate SQL through the middleware pipeline when present."""
+        if self.middleware is not None:
+            return self.middleware.process(sql, user_id=user_id)
+        validation = self.validator.validate(sql)
+        return QueryResponse(
+            success=validation.is_valid,
+            validation=validation,
+            message=None if validation.is_valid else self._get_rejection_message(validation),
+            rejection=rejection_explanation_for_result(validation),
+        )
 
     def execute_query(self, sql: str, user_id: str | None = None) -> QueryResponse:
         """
@@ -56,17 +81,14 @@ class QueryGate:
             QueryResponse with validation and execution results.
         """
         # Step 1: Validate the SQL
-        validation = self.validator.validate(sql)
+        response = self._validate(sql, user_id)
 
-        if not validation.is_valid:
+        if not response.success:
             # Log rejection
-            self._log_rejection(sql, user_id, validation.violations)
+            self._log_rejection(sql, user_id, response.validation.violations)
+            return response
 
-            return QueryResponse(
-                success=False,
-                validation=validation,
-                message=self._get_rejection_message(validation),
-            )
+        validation = response.validation
 
         # Step 2: Execute the validated SQL
         try:
@@ -81,7 +103,7 @@ class QueryGate:
             message=None if execution.success else execution.error,
         )
 
-    def validate_only(self, sql: str) -> QueryResponse:
+    def validate_only(self, sql: str, user_id: str | None = None) -> QueryResponse:
         """
         Validate SQL without executing.
 
@@ -89,16 +111,12 @@ class QueryGate:
 
         Args:
             sql: The SQL to validate.
+            user_id: Optional user identifier for logging.
 
         Returns:
             QueryResponse with validation results only.
         """
-        validation = self.validator.validate(sql)
-        return QueryResponse(
-            success=validation.is_valid,
-            validation=validation,
-            message=self._get_rejection_message(validation) if not validation.is_valid else None,
-        )
+        return self._validate(sql, user_id)
 
     def _log_rejection(
         self,

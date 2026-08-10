@@ -4,11 +4,9 @@ Tests for QueryGate AST Validation.
 Covers positive and negative cases for SQL validation.
 """
 
-import pytest
 
 from querygate.policies import SecurityPolicy
-from querygate.validator import ASTValidator, validate_sql
-from querygate.models import ValidationStatus
+from querygate.validator import ASTValidator
 
 
 class TestASTValidatorPositive:
@@ -254,6 +252,21 @@ class TestASTValidatorSchemaAccess:
         result = self.validator.validate("SELECT * FROM information_schema.tables")
         assert not result.is_valid
 
+    def test_blocked_schema_case_insensitive(self):
+        """Schema access checks must be case-insensitive."""
+        result = self.validator.validate("SELECT * FROM PG_CATALOG.pg_user")
+        assert not result.is_valid
+
+    def test_allowed_schema_case_insensitive(self):
+        """Case-variation of an allowed schema must pass."""
+        result = self.validator.validate("SELECT * FROM PUBLIC.employees")
+        assert result.is_valid
+
+    def test_blocked_table_case_insensitive(self):
+        """Table access checks must be case-insensitive."""
+        result = self.validator.validate("SELECT * FROM PG_AUTHID")
+        assert not result.is_valid
+
 
 class TestASTValidatorFunctionBlocking:
     """Test cases for function blocking."""
@@ -333,3 +346,63 @@ class TestASTValidatorEdgeCases:
         columns = ", ".join([f"col_{i}" for i in range(100)])
         result = self.validator.validate(f"SELECT {columns} FROM employees")
         assert result.is_valid
+
+
+class TestASTExplainingSafeguards:
+    """EXPLAIN must not mask the inner statement from validation (SE-07)."""
+
+    def setup_method(self):
+        self.policy = SecurityPolicy(
+            allowed_tables=["employees", "departments"],
+            blocked_tables=["pg_authid", "pg_shadow", "pg_user"],
+            allowed_schemas=["public", "analytics"],
+            blocked_schemas=["pg_catalog", "information_schema"],
+        )
+        self.validator = ASTValidator(self.policy)
+
+    def test_explain_analyze_delete_rejected(self):
+        """EXPLAIN ANALYZE wrapping a DELETE must be rejected."""
+        result = self.validator.validate("EXPLAIN ANALYZE DELETE FROM employees WHERE id = 1")
+        assert not result.is_valid
+        assert any(v.violation_type.value == "statement_denied" for v in result.violations)
+
+    def test_explain_analyze_update_rejected(self):
+        """EXPLAIN ANALYZE wrapping an UPDATE must be rejected."""
+        result = self.validator.validate("EXPLAIN ANALYZE UPDATE employees SET id = 1")
+        assert not result.is_valid
+
+    def test_explain_analyze_insert_rejected(self):
+        """EXPLAIN ANALYZE wrapping an INSERT must be rejected."""
+        result = self.validator.validate(
+            "EXPLAIN ANALYZE INSERT INTO employees VALUES (1, 'John')"
+        )
+        assert not result.is_valid
+
+    def test_explain_verbose_analyze_delete_rejected(self):
+        """Parenthesized options wrapping a DELETE must be rejected."""
+        result = self.validator.validate(
+            "EXPLAIN (ANALYZE, VERBOSE) DELETE FROM employees WHERE id = 1"
+        )
+        assert not result.is_valid
+
+    def test_explain_validate_select_inner_table(self):
+        """Inner table still subject to table policy."""
+        result = self.validator.validate("EXPLAIN SELECT * FROM pg_authid")
+        assert not result.is_valid
+
+    def test_explain_format_json_select_allowed(self):
+        """EXPLAIN (FORMAT JSON) SELECT over allowed tables must pass."""
+        result = self.validator.validate(
+            "EXPLAIN (FORMAT JSON) SELECT * FROM employees"
+        )
+        assert result.is_valid
+
+    def test_explain_validate_select_allowed(self):
+        """EXPLAIN of an allowed SELECT must pass."""
+        result = self.validator.validate("EXPLAIN SELECT * FROM employees")
+        assert result.is_valid
+
+    def test_explain_inner_schema_check(self):
+        """EXPLAIN inner query on blocked schema must be rejected."""
+        result = self.validator.validate("EXPLAIN SELECT * FROM information_schema.tables")
+        assert not result.is_valid

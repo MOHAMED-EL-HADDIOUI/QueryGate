@@ -22,7 +22,7 @@ logger = logging.getLogger("querygate.parser")
 class ParseResult:
     """Result of SQL parsing."""
 
-    ast: exp.Expression
+    ast: exp.Expr
     statement_type: str
     original_sql: str
 
@@ -74,7 +74,7 @@ def parse_sql_safe(sql: str) -> ParseResult | None:
         return None
 
 
-def extract_tables(ast: exp.Expression) -> list[str]:
+def extract_tables(ast: exp.Expr) -> list[str]:
     """
     Extract all table references from an AST.
 
@@ -100,7 +100,7 @@ def extract_tables(ast: exp.Expression) -> list[str]:
     return list(set(tables))
 
 
-def extract_schemas(ast: exp.Expression) -> list[str]:
+def extract_schemas(ast: exp.Expr) -> list[str]:
     """
     Extract all schema references from an AST.
 
@@ -119,7 +119,7 @@ def extract_schemas(ast: exp.Expression) -> list[str]:
     return list(set(schemas))
 
 
-def extract_functions(ast: exp.Expression) -> list[str]:
+def extract_functions(ast: exp.Expr) -> list[str]:
     """
     Extract all function calls from an AST.
 

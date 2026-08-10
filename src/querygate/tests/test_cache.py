@@ -2,11 +2,17 @@
 Tests for QueryGate Validation Cache.
 """
 
-import pytest
 import time
 
+import pytest
+
 from querygate.cache import ValidationCache, normalize_sql, sql_hash
-from querygate.models import SQLValidationResult, ValidationStatus, SecurityViolation, ViolationType
+from querygate.models import (
+    SecurityViolation,
+    SQLValidationResult,
+    ValidationStatus,
+    ViolationType,
+)
 
 
 class TestSQLNormalization:
@@ -171,3 +177,15 @@ class TestValidationCache:
 
         avg_time = self.cache.average_lookup_time_ms
         assert avg_time >= 0
+
+    def test_lookup_times_bounded(self):
+        """Lookup-time tracking must be bounded by the stats window."""
+        cache = ValidationCache(max_size=10, stats_window=5)
+        sql = "SELECT * FROM employees"
+        result = self._make_valid_result(sql)
+        cache.set(sql, result)
+
+        for _ in range(20):
+            cache.get(sql)
+
+        assert len(cache._lookup_times) == 5

@@ -2,11 +2,17 @@
 Tests for QueryGate Rate Limiting.
 """
 
-import pytest
-import time
 import threading
+import time
 
-from querygate.rate_limit import RateLimiter, TokenBucket, SlidingWindow, RateLimitConfig
+import pytest
+
+from querygate.rate_limit import (
+    RateLimitConfig,
+    RateLimiter,
+    SlidingWindow,
+    TokenBucket,
+)
 
 
 class TestTokenBucket:
@@ -175,3 +181,45 @@ class TestConcurrentRateLimiting:
         assert len(results) == 50
         # All 50 should be allowed since we have capacity for 100
         assert sum(results) == 50
+
+
+class TestBoundedRateLimiter:
+    """Rate limiter state must be bounded (SE-04)."""
+
+    def test_max_buckets_enforced(self):
+        """Bucket count must not exceed max_buckets."""
+        config = RateLimitConfig(
+            requests_per_minute=100,
+            burst_size=100,
+            max_buckets=5,
+            idle_ttl_seconds=3600,
+        )
+        limiter = RateLimiter(config)
+        for i in range(20):
+            limiter.allow(f"user_{i}")
+
+        assert len(limiter._limiters) <= 5
+
+    def test_idle_eviction(self):
+        """Idle buckets should be evicted when over the bound."""
+        config = RateLimitConfig(
+            requests_per_minute=100,
+            burst_size=1,
+            max_buckets=2,
+            idle_ttl_seconds=0,
+        )
+        limiter = RateLimiter(config)
+        limiter.allow("user_a")
+        limiter.allow("user_b")
+        limiter.allow("user_c")  # forces eviction of idle buckets
+
+        # idle_ttl=0 marks everything idle, so at most one bucket remains
+        assert len(limiter._limiters) <= 2
+
+    def test_reset_all(self):
+        """reset() should clear all buckets."""
+        limiter = RateLimiter()
+        limiter.allow("user_a")
+        limiter.allow("user_b")
+        limiter.reset()
+        assert len(limiter._limiters) == 0

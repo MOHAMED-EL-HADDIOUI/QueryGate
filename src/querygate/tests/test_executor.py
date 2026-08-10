@@ -4,12 +4,11 @@ Tests for QueryGate Executor.
 Tests the full validation pipeline and execution flow.
 """
 
-import pytest
-from unittest.mock import Mock, patch, MagicMock
+from unittest.mock import Mock
 
-from querygate.executor import QueryGate, ReadOnlyExecutor, DatabaseConfig
+from querygate.executor import QueryGate, ReadOnlyExecutor
 from querygate.policies import SecurityPolicy
-from querygate.models import ValidationStatus
+from querygate.readonly import DatabaseConfig
 
 
 class TestQueryGatePipeline:

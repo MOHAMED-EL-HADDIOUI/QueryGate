@@ -6,8 +6,7 @@ Pydantic models for API request/response validation.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from enum import Enum
+from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -50,6 +49,7 @@ class ValidationResponse(BaseModel):
     valid: bool
     sql: str
     statement_type: str | None = None
+    message: str | None = None
     violations: list[ViolationResponse] = Field(default_factory=list)
     duration_ms: float = 0.0
 
@@ -63,6 +63,9 @@ class ExecutionResponse(BaseModel):
     row_count: int = 0
     execution_time_ms: float = 0.0
     error: str | None = None
+    error_code: str | None = None
+    truncated: bool = False
+    max_rows: int | None = None
 
 
 class ValidateResponse(BaseModel):
@@ -74,6 +77,7 @@ class ValidateResponse(BaseModel):
     violations: list[ViolationResponse] = Field(default_factory=list)
     execution: ExecutionResponse | None = None
     message: str | None = None
+    rejection: dict[str, Any] | None = None
     duration_ms: float = 0.0
 
 
@@ -89,7 +93,7 @@ class HealthResponse(BaseModel):
 
     status: str = "healthy"
     version: str
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
 class VersionResponse(BaseModel):

@@ -14,18 +14,19 @@ from __future__ import annotations
 import json
 import time
 import uuid
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any, cast
 
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from ..config import QueryGateConfig, load_config
-from ..metrics import get_metrics, track_latency
-from ..rate_limit import RateLimiter, RateLimitConfig
 from ..audit import AuditLogger
-from ..validator import ASTValidator
+from ..config import QueryGateConfig, load_config
+from ..metrics import get_metrics
 from ..policies import SecurityPolicy
+from ..rate_limit import RateLimitConfig, RateLimiter
+from ..validator import ASTValidator
 
 
 class QueryGateFastAPIMiddleware(BaseHTTPMiddleware):
@@ -172,7 +173,7 @@ class QueryGateFastAPIMiddleware(BaseHTTPMiddleware):
             status_code=response.status_code,
         )
 
-        return response
+        return cast(Response, response)
 
     def _record_audit(
         self,

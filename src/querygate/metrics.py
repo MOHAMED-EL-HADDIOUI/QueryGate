@@ -7,10 +7,16 @@ Provides metrics collection for monitoring and alerting.
 from __future__ import annotations
 
 import time
+from collections import deque
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any, Generator
 from threading import Lock
+from typing import Any
+
+# Default histogram buckets, in milliseconds. Mirrors the Prometheus default
+# latency buckets scaled to milliseconds.
+DEFAULT_BUCKETS_MS = [5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000]
 
 
 @dataclass
@@ -33,36 +39,55 @@ class Counter:
 
 @dataclass
 class Histogram:
-    """Simple histogram metric for latency tracking."""
+    """
+    Bounded histogram metric for latency tracking.
+
+    Only the most recent ``sample_window`` observations are retained in memory
+    for percentile computation; running sum and count are unbounded totals.
+    """
 
     name: str
     description: str = ""
-    buckets: list[float] = field(default_factory=list)
-    _values: list[float] = field(default_factory=list)
+    buckets: list[float] = field(default_factory=lambda: list(DEFAULT_BUCKETS_MS))
+    sample_window: int = 1000
+    _values: deque[float] = field(default_factory=lambda: deque(maxlen=1000))
+    _sum: float = 0.0
+    _count: int = 0
     _lock: Lock = field(default_factory=Lock)
+
+    def __post_init__(self) -> None:
+        window = max(1, int(self.sample_window))
+        self.sample_window = window
+        self._values = deque(maxlen=window)
+        if not self.buckets:
+            self.buckets = list(DEFAULT_BUCKETS_MS)
+        else:
+            self.buckets = sorted(float(b) for b in self.buckets)
 
     def observe(self, value: float) -> None:
         """Record a value."""
         with self._lock:
             self._values.append(value)
+            self._sum += value
+            self._count += 1
 
     @property
     def count(self) -> int:
         with self._lock:
-            return len(self._values)
+            return self._count
 
     @property
     def sum(self) -> float:
         with self._lock:
-            return sum(self._values)
+            return self._sum
 
     @property
     def mean(self) -> float:
         with self._lock:
-            return sum(self._values) / len(self._values) if self._values else 0.0
+            return self._sum / self._count if self._count else 0.0
 
     def percentile(self, p: float) -> float:
-        """Calculate percentile."""
+        """Calculate percentile over the retained sample window."""
         with self._lock:
             if not self._values:
                 return 0.0
@@ -82,6 +107,16 @@ class Histogram:
     def p99(self) -> float:
         return self.percentile(99)
 
+    def bucket_counts(self) -> list[tuple[float, int]]:
+        """Return (le, count) pairs over the retained sample window."""
+        with self._lock:
+            values = list(self._values)
+        counts = []
+        for le in self.buckets:
+            counts.append((le, sum(1 for v in values if v <= le)))
+        counts.append((float("inf"), len(values)))
+        return counts
+
 
 class MetricsCollector:
     """
@@ -96,10 +131,12 @@ class MetricsCollector:
         with collector.validation_latency.track():
             validate(sql)
         metrics = collector.get_metrics()
+        text = collector.to_prometheus_text()
     """
 
-    def __init__(self, prefix: str = "querygate") -> None:
+    def __init__(self, prefix: str = "querygate", sample_window: int = 1000) -> None:
         self._prefix = prefix
+        self._sample_window = max(1, sample_window)
         self._lock = Lock()
 
         # Request metrics
@@ -117,18 +154,9 @@ class MetricsCollector:
         )
 
         # Latency metrics
-        self.validation_latency = Histogram(
-            name=f"{prefix}_validation_latency",
-            description="Validation latency in milliseconds",
-        )
-        self.execution_latency = Histogram(
-            name=f"{prefix}_execution_latency",
-            description="Execution latency in milliseconds",
-        )
-        self.parse_latency = Histogram(
-            name=f"{prefix}_parse_latency",
-            description="SQL parsing latency in milliseconds",
-        )
+        self.validation_latency = self._make_histogram("validation_latency")
+        self.execution_latency = self._make_histogram("execution_latency")
+        self.parse_latency = self._make_histogram("parse_latency")
 
         # Cache metrics
         self.cache_hits = Counter(
@@ -153,6 +181,14 @@ class MetricsCollector:
         # Per-violation-type counters
         self._violation_counters: dict[str, Counter] = {}
 
+    def _make_histogram(self, name: str) -> Histogram:
+        """Create a histogram with the collector's sample window."""
+        return Histogram(
+            name=f"{self._prefix}_{name}",
+            description=f"{name.replace('_', ' ')} in milliseconds",
+            sample_window=self._sample_window,
+        )
+
     def track_violation(self, violation_type: str) -> Counter:
         """Get or create a counter for a specific violation type."""
         with self._lock:
@@ -162,6 +198,21 @@ class MetricsCollector:
                     description=f"Violations of type {violation_type}",
                 )
             return self._violation_counters[violation_type]
+
+    def _counters(self) -> list[Counter]:
+        """All counters including per-violation-type counters."""
+        counters = [
+            self.requests_total,
+            self.allowed_total,
+            self.rejected_total,
+            self.cache_hits,
+            self.cache_misses,
+            self.parse_errors,
+            self.policy_violations,
+        ]
+        with self._lock:
+            counters.extend(self._violation_counters.values())
+        return counters
 
     def get_metrics(self) -> dict[str, Any]:
         """
@@ -173,42 +224,53 @@ class MetricsCollector:
         metrics: dict[str, Any] = {}
 
         # Counters
-        metrics[self.requests_total.name] = self.requests_total.value
-        metrics[self.allowed_total.name] = self.allowed_total.value
-        metrics[self.rejected_total.name] = self.rejected_total.value
-        metrics[self.cache_hits.name] = self.cache_hits.value
-        metrics[self.cache_misses.name] = self.cache_misses.value
-        metrics[self.parse_errors.name] = self.parse_errors.value
-        metrics[self.policy_violations.name] = self.policy_violations.value
+        for counter in self._counters():
+            metrics[counter.name] = counter.value
 
         # Histograms
-        if self.validation_latency.count > 0:
-            metrics[f"{self.validation_latency.name}_count"] = self.validation_latency.count
-            metrics[f"{self.validation_latency.name}_sum"] = self.validation_latency.sum
-            metrics[f"{self.validation_latency.name}_p50"] = self.validation_latency.p50
-            metrics[f"{self.validation_latency.name}_p95"] = self.validation_latency.p95
-            metrics[f"{self.validation_latency.name}_p99"] = self.validation_latency.p99
-
-        if self.execution_latency.count > 0:
-            metrics[f"{self.execution_latency.name}_count"] = self.execution_latency.count
-            metrics[f"{self.execution_latency.name}_sum"] = self.execution_latency.sum
-            metrics[f"{self.execution_latency.name}_p50"] = self.execution_latency.p50
-            metrics[f"{self.execution_latency.name}_p95"] = self.execution_latency.p95
-            metrics[f"{self.execution_latency.name}_p99"] = self.execution_latency.p99
-
-        if self.parse_latency.count > 0:
-            metrics[f"{self.parse_latency.name}_count"] = self.parse_latency.count
-            metrics[f"{self.parse_latency.name}_sum"] = self.parse_latency.sum
-            metrics[f"{self.parse_latency.name}_p50"] = self.parse_latency.p50
-            metrics[f"{self.parse_latency.name}_p95"] = self.parse_latency.p95
-            metrics[f"{self.parse_latency.name}_p99"] = self.parse_latency.p99
-
-        # Violation counters
-        with self._lock:
-            for vtype, counter in self._violation_counters.items():
-                metrics[counter.name] = counter.value
+        for hist in (
+            self.validation_latency,
+            self.execution_latency,
+            self.parse_latency,
+        ):
+            metrics[f"{hist.name}_count"] = hist.count
+            metrics[f"{hist.name}_sum"] = hist.sum
+            metrics[f"{hist.name}_p50"] = hist.p50
+            metrics[f"{hist.name}_p95"] = hist.p95
+            metrics[f"{hist.name}_p99"] = hist.p99
 
         return metrics
+
+    def to_prometheus_text(self) -> str:
+        """
+        Render metrics in the Prometheus text exposition format.
+
+        Returns:
+            Prometheus text exposition string.
+        """
+        lines: list[str] = []
+
+        for counter in self._counters():
+            lines.append(f"# HELP {counter.name} {counter.description}")
+            lines.append(f"# TYPE {counter.name} counter")
+            lines.append(f"{counter.name} {counter.value}")
+
+        for hist in (
+            self.validation_latency,
+            self.execution_latency,
+            self.parse_latency,
+        ):
+            lines.append(f"# HELP {hist.name} {hist.description}")
+            lines.append(f"# TYPE {hist.name} histogram")
+            lines.append(f"{hist.name}_count {hist.count}")
+            lines.append(f"{hist.name}_sum {hist.sum}")
+            for le, count in hist.bucket_counts():
+                if le == float("inf"):
+                    lines.append(f'{hist.name}_bucket{{le="+Inf"}} {count}')
+                else:
+                    lines.append(f'{hist.name}_bucket{{le="{le}"}} {count}')
+
+        return "\n".join(lines) + "\n"
 
     def reset(self) -> None:
         """Reset all metrics."""
@@ -220,18 +282,9 @@ class MetricsCollector:
             self.cache_misses.reset()
             self.parse_errors.reset()
             self.policy_violations.reset()
-            self.validation_latency = Histogram(
-                name=f"{self._prefix}_validation_latency",
-                description="Validation latency in milliseconds",
-            )
-            self.execution_latency = Histogram(
-                name=f"{self._prefix}_execution_latency",
-                description="Execution latency in milliseconds",
-            )
-            self.parse_latency = Histogram(
-                name=f"{self._prefix}_parse_latency",
-                description="SQL parsing latency in milliseconds",
-            )
+            self.validation_latency = self._make_histogram("validation_latency")
+            self.execution_latency = self._make_histogram("execution_latency")
+            self.parse_latency = self._make_histogram("parse_latency")
             self._violation_counters.clear()
 
 

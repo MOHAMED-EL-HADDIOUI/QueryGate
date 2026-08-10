@@ -4,8 +4,7 @@ QueryGate FastAPI Demo.
 Demonstrates FastAPI integration.
 """
 
-from fastapi import FastAPI
-from querygate.api import create_app, ValidateRequest
+from querygate.api import ValidateRequest, create_app
 
 # Create application
 app = create_app(
@@ -45,4 +44,4 @@ async def demo_validate(request: ValidateRequest):
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    uvicorn.run(app, host="0.0.0.0", port=8000)  # noqa: B104 - demo binds all interfaces for container use

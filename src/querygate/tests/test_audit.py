@@ -2,13 +2,17 @@
 Tests for QueryGate Audit Logging.
 """
 
-import pytest
 import json
-import tempfile
 import os
+import tempfile
 
-from querygate.audit import AuditLogger, AuditEvent
-from querygate.models import SQLValidationResult, ValidationStatus, SecurityViolation, ViolationType
+from querygate.audit import AuditEvent, AuditLogger
+from querygate.models import (
+    SecurityViolation,
+    SQLValidationResult,
+    ValidationStatus,
+    ViolationType,
+)
 
 
 class TestAuditEvent:
@@ -206,7 +210,7 @@ class TestAuditLogger:
             )
             logger.log(event)
 
-            with open(log_file, "r") as f:
+            with open(log_file) as f:
                 lines = f.readlines()
             assert len(lines) == 1
             parsed = json.loads(lines[0])
@@ -236,3 +240,18 @@ class TestAuditLogger:
         )
         assert event.violation_type == "statement_denied"
         assert event.violation_message == "Only SELECT queries are permitted."
+
+    def test_max_events_bounded(self):
+        """The in-memory event store is bounded by max_events."""
+        logger = AuditLogger(max_events=3)
+        for _ in range(20):
+            event = logger.create_event(
+                sql="SELECT * FROM employees",
+                normalized_sql="select * from employees",
+                decision="allowed",
+                policy="default",
+                duration_ms=1.0,
+            )
+            logger.log(event)
+
+        assert len(logger.events) == 3

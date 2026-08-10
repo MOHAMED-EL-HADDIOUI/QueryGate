@@ -4,11 +4,12 @@ Tests for QueryGate Read-Only Executor.
 Tests the read-only database connection and execution.
 """
 
-import pytest
-from unittest.mock import Mock, patch, MagicMock
+from unittest.mock import MagicMock, Mock, patch
 
-from querygate.readonly import ReadOnlyExecutor, DatabaseConfig
-from querygate.models import ExecutionResult
+import psycopg
+import pytest
+
+from querygate.readonly import DatabaseConfig, ReadOnlyExecutor
 
 
 class TestDatabaseConfig:
@@ -64,7 +65,8 @@ class TestReadOnlyExecutor:
         mock_conn = MagicMock()
         mock_cursor = MagicMock()
         mock_cursor.description = [("id",), ("name",)]
-        mock_cursor.fetchall.return_value = [(1, "John"), (2, "Jane")]
+        mock_cursor.fetchmany.return_value = [(1, "John"), (2, "Jane")]
+        mock_cursor.fetchone.return_value = None
         mock_conn.cursor.return_value.__enter__ = Mock(return_value=mock_cursor)
         mock_conn.cursor.return_value.__exit__ = Mock(return_value=False)
         mock_psycopg.connect.return_value = mock_conn
@@ -74,7 +76,28 @@ class TestReadOnlyExecutor:
         assert result.success
         assert result.row_count == 2
         assert len(result.rows) == 2
+        assert result.truncated is False
+        assert result.max_rows == self.config.max_rows
         assert result.execution_time_ms >= 0
+        mock_cursor.fetchmany.assert_called_once_with(self.config.max_rows)
+
+    @patch("querygate.readonly.psycopg")
+    def test_execute_success_truncated(self, mock_psycopg):
+        """Execution should flag truncated results when more rows remain."""
+        mock_conn = MagicMock()
+        mock_cursor = MagicMock()
+        mock_cursor.description = [("id",)]
+        mock_cursor.fetchmany.return_value = [(1,)]
+        mock_cursor.fetchone.return_value = (2,)
+        mock_conn.cursor.return_value.__enter__ = Mock(return_value=mock_cursor)
+        mock_conn.cursor.return_value.__exit__ = Mock(return_value=False)
+        mock_psycopg.connect.return_value = mock_conn
+
+        result = self.executor.execute("SELECT * FROM employees")
+
+        assert result.success
+        assert result.row_count == 1
+        assert result.truncated is True
 
     @patch("querygate.readonly.psycopg")
     def test_execute_failure(self, mock_psycopg):
@@ -86,6 +109,22 @@ class TestReadOnlyExecutor:
         assert not result.success
         assert result.error is not None
         assert "Connection refused" in result.error
+        assert result.error_code == "connection_error"
+
+    @patch("querygate.readonly.psycopg")
+    def test_execute_timeout_maps_to_error_code(self, mock_psycopg):
+        """QueryCanceled should map to the timeout error code."""
+        mock_conn = MagicMock()
+        mock_cursor = MagicMock()
+        mock_cursor.execute.side_effect = psycopg.errors.QueryCanceled("canceling statement")
+        mock_conn.cursor.return_value.__enter__ = Mock(return_value=mock_cursor)
+        mock_conn.cursor.return_value.__exit__ = Mock(return_value=False)
+        mock_psycopg.connect.return_value = mock_conn
+
+        result = self.executor.execute("SELECT * FROM employees")
+
+        assert not result.success
+        assert result.error_code == "timeout"
 
     @patch("querygate.readonly.psycopg")
     def test_execute_returns_columns(self, mock_psycopg):
@@ -93,7 +132,8 @@ class TestReadOnlyExecutor:
         mock_conn = MagicMock()
         mock_cursor = MagicMock()
         mock_cursor.description = [("id",), ("name",)]
-        mock_cursor.fetchall.return_value = [(1, "John")]
+        mock_cursor.fetchmany.return_value = [(1, "John")]
+        mock_cursor.fetchone.return_value = None
         mock_conn.cursor.return_value.__enter__ = Mock(return_value=mock_cursor)
         mock_conn.cursor.return_value.__exit__ = Mock(return_value=False)
         mock_psycopg.connect.return_value = mock_conn
@@ -109,7 +149,8 @@ class TestReadOnlyExecutor:
         mock_conn = MagicMock()
         mock_cursor = MagicMock()
         mock_cursor.description = [("count",)]
-        mock_cursor.fetchall.return_value = []
+        mock_cursor.fetchmany.return_value = []
+        mock_cursor.fetchone.return_value = None
         mock_conn.cursor.return_value.__enter__ = Mock(return_value=mock_cursor)
         mock_conn.cursor.return_value.__exit__ = Mock(return_value=False)
         mock_psycopg.connect.return_value = mock_conn
@@ -143,9 +184,15 @@ class TestReadOnlyExecutorConnection:
             user=self.config.user,
             password=self.config.password,
             connect_timeout=self.config.connect_timeout,
-            options=self.config.options,
+            options=self.config.psycopg_options,
         )
         assert conn == mock_conn
+
+    def test_psycopg_options_include_timeout(self):
+        """Connection options must include the server-side statement timeout."""
+        config = DatabaseConfig(query_timeout_seconds=42.0)
+        assert "statement_timeout=42000" in config.psycopg_options
+        assert "default_transaction_readonly=on" in config.psycopg_options
 
     @patch("querygate.readonly.psycopg")
     def test_get_connection_failure(self, mock_psycopg):

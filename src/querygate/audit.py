@@ -8,13 +8,12 @@ from __future__ import annotations
 
 import json
 import logging
-import time
 import uuid
-from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
 from typing import Any
 
-from .models import SQLValidationResult, ViolationType
+from .models import SQLValidationResult
 
 logger = logging.getLogger("querygate.audit")
 
@@ -77,9 +76,11 @@ class AuditLogger:
         self,
         redact_sql: bool = False,
         log_file: str | None = None,
+        max_events: int = 10000,
     ) -> None:
         self._redact_sql = redact_sql
         self._log_file = log_file
+        self._max_events = max(1, max_events)
         self._events: list[AuditEvent] = []
 
     def create_event(
@@ -134,7 +135,7 @@ class AuditLogger:
             violation_message = first_violation.message
 
         return AuditEvent(
-            timestamp=datetime.now(timezone.utc).isoformat(),
+            timestamp=datetime.now(UTC).isoformat(),
             request_id=request_id or str(uuid.uuid4()),
             user_id=user_id,
             sql=display_sql,
@@ -155,10 +156,15 @@ class AuditLogger:
         """
         Log an audit event.
 
+        The in-memory event store is bounded by ``max_events``; once the bound
+        is reached the oldest events are dropped.
+
         Args:
             event: The audit event to log.
         """
         self._events.append(event)
+        if len(self._events) > self._max_events:
+            del self._events[: len(self._events) - self._max_events]
         logger.info("Audit: %s", event.to_json())
 
         if self._log_file:
@@ -166,8 +172,11 @@ class AuditLogger:
 
     def _write_to_file(self, event: AuditEvent) -> None:
         """Write event to audit log file."""
+        log_file = self._log_file
+        if log_file is None:
+            return
         try:
-            with open(self._log_file, "a", encoding="utf-8") as f:
+            with open(log_file, "a", encoding="utf-8") as f:
                 f.write(event.to_json() + "\n")
         except Exception as e:
             logger.error("Failed to write audit event to file: %s", str(e))

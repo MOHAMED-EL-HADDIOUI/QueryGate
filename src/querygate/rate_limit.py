@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections import defaultdict, deque
+from collections import deque
 from dataclasses import dataclass
 from typing import Any
 
@@ -21,6 +21,8 @@ class RateLimitConfig:
     burst_size: int = 20
     window_seconds: int = 60
     algorithm: str = "token_bucket"  # "token_bucket" or "sliding_window"
+    max_buckets: int = 10000
+    idle_ttl_seconds: int = 600
 
 
 class TokenBucket:
@@ -36,6 +38,7 @@ class TokenBucket:
         self._tokens = float(capacity)
         self._last_refill = time.monotonic()
         self._lock = threading.Lock()
+        self.last_used = time.monotonic()
 
     def consume(self, tokens: int = 1) -> bool:
         """
@@ -51,6 +54,7 @@ class TokenBucket:
             self._refill()
             if self._tokens >= tokens:
                 self._tokens -= tokens
+                self.last_used = time.monotonic()
                 return True
             return False
 
@@ -81,6 +85,7 @@ class SlidingWindow:
         self._window_seconds = window_seconds
         self._requests: deque[float] = deque()
         self._lock = threading.Lock()
+        self.last_used = time.monotonic()
 
     def allow(self) -> bool:
         """
@@ -98,6 +103,7 @@ class SlidingWindow:
 
             if len(self._requests) < self._max_requests:
                 self._requests.append(now)
+                self.last_used = now
                 return True
             return False
 
@@ -132,13 +138,44 @@ class RateLimiter:
 
     def __init__(self, config: RateLimitConfig | None = None) -> None:
         self._config = config or RateLimitConfig()
-        self._limiters: dict[str, Any] = {}
+        self._limiters: dict[str, TokenBucket | SlidingWindow] = {}
         self._lock = threading.Lock()
 
-    def _get_limiter(self, key: str) -> Any:
+    def _evict_idle(self, now: float) -> None:
+        """
+        Evict buckets so the map stays within ``max_buckets`` before a new key
+        is inserted.
+
+        Idle buckets (not used within ``idle_ttl_seconds``) are removed first;
+        if the map is still over budget, the least-recently-used bucket is
+        evicted. Keeps memory bounded even under high key churn.
+        """
+        if len(self._limiters) < self._config.max_buckets:
+            return
+        target = max(1, self._config.max_buckets - 1)
+        if len(self._limiters) <= target:
+            return
+        idle_keys = [
+            key
+            for key, limiter in self._limiters.items()
+            if now - getattr(limiter, "last_used", 0.0) > self._config.idle_ttl_seconds
+        ]
+        for key in idle_keys:
+            del self._limiters[key]
+            if len(self._limiters) <= target:
+                break
+        while len(self._limiters) > target:
+            oldest_key = min(
+                self._limiters,
+                key=lambda k: getattr(self._limiters[k], "last_used", 0.0),
+            )
+            del self._limiters[oldest_key]
+
+    def _get_limiter(self, key: str) -> TokenBucket | SlidingWindow:
         """Get or create a limiter for a key."""
         with self._lock:
             if key not in self._limiters:
+                self._evict_idle(time.monotonic())
                 if self._config.algorithm == "token_bucket":
                     refill_rate = self._config.requests_per_minute / 60.0
                     self._limiters[key] = TokenBucket(

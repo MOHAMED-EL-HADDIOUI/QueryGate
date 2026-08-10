@@ -4,8 +4,6 @@ Tests for QueryGate FastAPI Middleware.
 
 from __future__ import annotations
 
-import json
-
 import pytest
 
 from querygate.integrations.fastapi_middleware import QueryGateFastAPIMiddleware
@@ -36,6 +34,7 @@ def sql_validating_client():
     """Create test client with SQL validation middleware."""
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
+
     from querygate.policies import SecurityPolicy
 
     app = FastAPI()
