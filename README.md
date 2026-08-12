@@ -1,10 +1,16 @@
+<p align="center">
+  <img src="logo.svg" alt="QueryGate Logo" width="140">
+</p>
+
 # QueryGate
 
-[![CI](https://github.com/yourusername/querygate/actions/workflows/ci.yml/badge.svg)](https://github.com/yourusername/querygate/actions/workflows/ci.yml)
+[![CI](https://github.com/MOHAMED-EL-HADDIOUI/querygate/actions/workflows/ci.yml/badge.svg)](https://github.com/MOHAMED-EL-HADDIOUI/querygate/actions/workflows/ci.yml)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-239%20passing-brightgreen.svg)](https://github.com/yourusername/querygate)
-[![Coverage](https://img.shields.io/badge/coverage-78%25-yellow.svg)](https://github.com/yourusername/querygate)
+[![Tests](https://img.shields.io/badge/tests-239%20passing-brightgreen.svg)](https://github.com/MOHAMED-EL-HADDIOUI/querygate)
+[![Coverage](https://img.shields.io/badge/coverage-78%25-yellow.svg)](https://github.com/MOHAMED-EL-HADDIOUI/querygate)
+[![GitHub](https://img.shields.io/badge/GitHub-MOHAMED--EL--HADDIOUI-181717.svg?logo=github)](https://github.com/MOHAMED-EL-HADDIOUI/QueryGate)
+[![LinkedIn](https://img.shields.io/badge/LinkedIn-Mohamed%20El%20Haddioui-0A66C2.svg?logo=linkedin)](https://www.linkedin.com/in/mohamed-el-haddioui-ba8ba8170/)
 
 **Production-grade SQL security gateway for Text-to-SQL applications.**
 
@@ -228,6 +234,11 @@ QueryGate/
 - [Security Checklist](docs/security_checklist.md)
 - [Developer Guide](docs/developer_guide.md)
 - [Verification Report](docs/verification_report.md)
+
+## Links
+
+- GitHub: https://github.com/MOHAMED-EL-HADDIOUI/QueryGate.git
+- LinkedIn: https://www.linkedin.com/in/mohamed-el-haddioui-ba8ba8170/
 
 ## Contributing
 
